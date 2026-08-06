@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>openmv_ae3_bridge</name>
+  <version>1.0.0</version>
+  <description>
+    ROS 2 Jazzy bridge for OpenMV AE3 wrist cameras on an AgileX Nero arm.
+    Receives image, VL53L8CX 8x8 depth, LSM6DSM IMU, microphone and AprilTag
+    streams over Wi-Fi and republishes them as sensor_msgs for RL data
+    collection. Includes a dependency-free browser viewer for bring-up.
+  </description>
+  <maintainer email="aron@autodiscovery.co.uk">Aron</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <!-- Only needed if you publish BAYER frames and want them debayered. -->
+  <exec_depend>image_proc</exec_depend>
+  <!-- Optional, for rviz2 inspection. -->
+  <exec_depend>rviz2</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

@@ -1,0 +1,1057 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenMV AE3 wrist camera - live</title>
+<style>
+/* Committed dark surface: this is a video-monitoring tool and a light plane
+   next to a live camera feed wrecks your read of exposure. Not theme-flipped. */
+:root {
+  color-scheme: dark;
+  --page:        #0d0d0d;
+  --surface-1:   #1a1a19;
+  --ink:         #ffffff;
+  --ink-2:       #c3c2b7;
+  --muted:       #898781;
+  --grid:        #2c2c2a;
+  --axis:        #383835;
+  --border:      rgba(255,255,255,0.10);
+  /* Categorical slots 1-3, dark steps. Pre-validated all-pairs in dark mode. */
+  --s1:          #3987e5;
+  --s2:          #d95926;
+  --s3:          #199e70;
+  --good:        #0ca30c;
+  --critical:    #d03b3b;
+  --warning:     #fab219;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--page); color: var(--ink); font-family: var(--font);
+  font-size: 14px; line-height: 1.45; padding: 16px 20px 48px;
+}
+h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h2 {
+  font-size: 12px; font-weight: 600; margin: 0 0 12px; color: var(--ink-2);
+  text-transform: uppercase; letter-spacing: 0.07em;
+}
+a { color: var(--s1); }
+
+/* ---- header + stat tiles ---- */
+.topbar {
+  display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.badge {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12px;
+  color: var(--ink-2); padding: 3px 10px 3px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-1);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.up { background: var(--good); }
+.dot.down { background: var(--critical); }
+
+.tiles {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: 10px; margin-bottom: 14px;
+}
+.tile {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px 11px;
+}
+.tile .k {
+  font-size: 11px; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.06em; margin-bottom: 2px;
+}
+/* Proportional figures on standalone values -- tabular-nums only in tables. */
+.tile .v { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.tile .u { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+/* ---- one control row above everything it scopes ---- */
+.controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 10px; padding: 11px 13px; margin-bottom: 16px;
+}
+.controls .sep { width: 1px; height: 22px; background: var(--axis); }
+.controls label {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+  color: var(--ink-2); cursor: pointer; user-select: none;
+  min-height: 24px; /* keeps the hit target sane */
+}
+.controls input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--s1); }
+.controls select, .controls input[type=number], .controls input[type=text] {
+  background: var(--page); color: var(--ink); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 4px 7px; font: inherit; font-size: 13px;
+}
+.controls input[type=range] { accent-color: var(--s1); width: 96px; }
+.controls .grp { display: inline-flex; align-items: center; gap: 6px; }
+.controls .grp > span { font-size: 12px; color: var(--muted); }
+button {
+  background: var(--page); color: var(--ink-2); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 5px 11px; font: inherit; font-size: 13px;
+  cursor: pointer; min-height: 26px;
+}
+button:hover { border-color: var(--s1); color: var(--ink); }
+
+/* ---- layout ---- */
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr); }
+.card {
+  background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 12px; padding: 14px;
+  /* Sized to include axis bands so no card grows a nested scrollbar. */
+}
+.span6 { grid-column: span 6; }
+.span4 { grid-column: span 4; }
+.span8 { grid-column: span 8; }
+.span12 { grid-column: span 12; }
+@media (max-width: 1100px) {
+  .span6, .span4, .span8 { grid-column: span 12; }
+}
+
+.frame {
+  position: relative; width: 100%; background: var(--page);
+  border-radius: 8px; overflow: hidden; border: 1px solid var(--axis);
+}
+.frame canvas { display: block; width: 100%; height: auto; }
+.frame .meta {
+  position: absolute; left: 8px; bottom: 8px; font-size: 11px;
+  color: var(--ink-2); background: rgba(13,13,13,0.72);
+  padding: 2px 7px; border-radius: 5px; font-variant-numeric: tabular-nums;
+}
+.hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+
+/* ---- legend ---- */
+.legend {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 10px;
+  font-size: 12px; color: var(--ink-2);
+}
+.legend .item { display: inline-flex; align-items: center; gap: 6px; }
+.legend .sw { width: 11px; height: 11px; border-radius: 3px; }
+
+/* ---- charts ---- */
+.chartwrap { position: relative; }
+.chartwrap canvas { display: block; width: 100%; height: auto; }
+.tip {
+  position: absolute; pointer-events: none; z-index: 5; display: none;
+  background: #000; border: 1px solid var(--axis); border-radius: 7px;
+  padding: 7px 9px; font-size: 12px; color: var(--ink);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.5); white-space: nowrap;
+}
+.tip .row { display: flex; align-items: center; gap: 7px; }
+.tip .row .sw { width: 9px; height: 9px; border-radius: 2px; }
+.tip b { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* ---- tables (the table-view twin for every chart) ---- */
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td {
+  text-align: right; padding: 4px 8px; font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--grid);
+}
+th {
+  color: var(--muted); font-weight: 500; text-transform: uppercase;
+  font-size: 10.5px; letter-spacing: 0.06em;
+}
+td:first-child, th:first-child { text-align: left; font-variant-numeric: normal; }
+tbody tr:last-child td { border-bottom: none; }
+.empty { color: var(--muted); font-size: 12px; padding: 8px 0; }
+
+/* ---- depth grid ---- */
+#depthGrid {
+  display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px;
+  aspect-ratio: 1 / 1; width: 100%; max-width: 380px;
+}
+#depthGrid .cell {
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 3px; font-size: 11px; font-variant-numeric: tabular-nums;
+  min-height: 0; cursor: default;
+}
+.ramp { display: flex; align-items: center; gap: 9px; margin-top: 12px; }
+.ramp .bar {
+  height: 9px; flex: 1; border-radius: 999px;
+  background: linear-gradient(90deg, #0d366b, #256abf, #3987e5, #86b6ef, #cde2fb);
+}
+.ramp .lab { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---- log ---- */
+#log {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+  color: var(--ink-2); background: var(--page); border: 1px solid var(--axis);
+  border-radius: 8px; padding: 9px 11px; height: 148px; overflow-y: auto;
+  white-space: pre-wrap; word-break: break-word;
+}
+#log .warn { color: var(--warning); }
+#log .err { color: var(--critical); }
+.scroll-x { overflow-x: auto; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>OpenMV AE3 wrist camera</h1>
+  <span class="badge"><span class="dot" id="dotWs"></span><span id="txtWs">viewer: connecting</span></span>
+  <span class="badge"><span class="dot" id="dotCam"></span><span id="txtCam">camera: unknown</span></span>
+  <span class="badge" id="txtId">id: -</span>
+</div>
+
+<div class="tiles">
+  <div class="tile"><div class="k">Frame rate</div><div class="v"><span id="tFps">-</span> <span class="u">fps</span></div></div>
+  <div class="tile"><div class="k">Link rate</div><div class="v"><span id="tMbit">-</span> <span class="u">Mbit/s</span></div></div>
+  <div class="tile"><div class="k">Late passes</div><div class="v" id="tDrop">-</div></div>
+  <div class="tile"><div class="k">IMU rate</div><div class="v"><span id="tImu">-</span> <span class="u">Hz</span></div></div>
+  <div class="tile"><div class="k">Depth rate</div><div class="v"><span id="tTof">-</span> <span class="u">Hz</span></div></div>
+  <div class="tile"><div class="k">Mic level</div><div class="v"><span id="tRms">-</span> <span class="u">dBFS</span></div></div>
+  <div class="tile"><div class="k">Tags in view</div><div class="v" id="tTags">-</div></div>
+  <div class="tile"><div class="k">Device free RAM</div><div class="v"><span id="tMem">-</span> <span class="u">KB</span></div></div>
+</div>
+
+<!-- One control row, above everything it scopes. -->
+<div class="controls">
+  <label><input type="checkbox" id="cImage" checked> Image</label>
+  <label><input type="checkbox" id="cOverlay" checked> Device overlay</label>
+  <label><input type="checkbox" id="cDepth" checked> Depth</label>
+  <label><input type="checkbox" id="cImu" checked> IMU</label>
+  <label><input type="checkbox" id="cAudio"> Microphone</label>
+  <label><input type="checkbox" id="cTags"> AprilTags</label>
+  <span class="sep"></span>
+  <span class="grp"><span>Encoding</span>
+    <select id="cEnc">
+      <option value="">(leave)</option>
+      <option value="raw">raw</option>
+      <option value="jpeg">jpeg</option>
+    </select>
+  </span>
+  <span class="grp"><span>JPEG q</span><input type="number" id="cQual" min="10" max="95" step="5" value="50" style="width:62px"></span>
+  <span class="grp"><span>Tag family</span>
+    <select id="cFam">
+      <option>TAG36H11</option><option>TAG25H9</option><option>TAG16H5</option>
+      <option>TAGSTANDARD41H12</option><option>TAGSTANDARD52H13</option>
+      <option>TAG36H10</option><option>TAGCIRCLE21H7</option>
+      <option>TAGCIRCLE49H12</option><option>TAGCUSTOM48H12</option>
+    </select>
+  </span>
+  <span class="grp"><span>Tag size m</span><input type="number" id="cTagSize" min="0.005" max="1" step="0.005" value="0.035" style="width:72px"></span>
+  <span class="grp"><span>Overlay alpha</span><input type="range" id="cAlpha" min="0" max="255" value="128"></span>
+  <span class="sep"></span>
+  <label><input type="checkbox" id="cLocalDepth" checked> Client-side depth overlay</label>
+  <label><input type="checkbox" id="cSwap"> Force RGB565 byteswap</label>
+  <label><input type="checkbox" id="cPlay"> Play audio</label>
+  <button id="btnApply">Apply to camera</button>
+  <button id="btnQuery">Read config</button>
+</div>
+
+<div class="grid">
+  <section class="card span6">
+    <h2>Raw image stream</h2>
+    <div class="frame">
+      <canvas id="cvRaw" width="640" height="400"></canvas>
+      <div class="meta" id="mRaw">waiting for frames</div>
+    </div>
+    <p class="hint">Unmodified sensor frame. The depth grid and tag quads drawn here
+      are rendered <em>by this page</em> from the separate depth and tag messages, so
+      the pixels sent to ROS stay untouched. Turn it off with the client-side toggle.</p>
+  </section>
+
+  <section class="card span6">
+    <h2>Device depth overlay</h2>
+    <div class="frame">
+      <canvas id="cvOv" width="640" height="400"></canvas>
+      <div class="meta" id="mOv">waiting for frames</div>
+    </div>
+    <p class="hint">Composited on the camera by <code>tof.draw_depth()</code> and sent as
+      its own message, so what you see here is exactly what lands in the rosbag.</p>
+  </section>
+
+  <section class="card span4">
+    <h2>ToF depth &mdash; VL53L8CX 8&times;8</h2>
+    <div id="depthGrid"></div>
+    <div class="ramp">
+      <span class="lab" id="rampNear">0 mm</span>
+      <span class="bar"></span>
+      <span class="lab" id="rampFar">4000 mm</span>
+    </div>
+    <p class="hint">Near reads dark, far recedes toward the surface. Every cell carries
+      its millimetre value, so the grid is its own table view &mdash; nothing here depends
+      on colour alone. <span style="color:var(--muted)">&ndash;</span> means no return.</p>
+    <div class="tip" id="tipDepth"></div>
+  </section>
+
+  <section class="card span8">
+    <h2>IMU &mdash; LSM6DSM linear acceleration</h2>
+    <div class="legend" id="legAccel"></div>
+    <div class="chartwrap">
+      <canvas id="cvAccel" width="1000" height="200"></canvas>
+      <div class="tip" id="tipAccel"></div>
+    </div>
+    <h2 style="margin-top:18px">IMU &mdash; angular rate</h2>
+    <div class="legend" id="legGyro"></div>
+    <div class="chartwrap">
+      <canvas id="cvGyro" width="1000" height="200"></canvas>
+      <div class="tip" id="tipGyro"></div>
+    </div>
+    <div class="scroll-x" style="margin-top:12px">
+      <table>
+        <thead><tr><th>Channel</th><th>X</th><th>Y</th><th>Z</th><th>Unit</th></tr></thead>
+        <tbody id="imuTable">
+          <tr><td>Acceleration</td><td>-</td><td>-</td><td>-</td><td>m/s&sup2;</td></tr>
+          <tr><td>Angular rate</td><td>-</td><td>-</td><td>-</td><td>rad/s</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card span6">
+    <h2>Microphone</h2>
+    <div class="chartwrap">
+      <canvas id="cvAudio" width="1000" height="150"></canvas>
+    </div>
+    <p class="hint" id="audioHint">Microphone stream is off. Enable it in the control row
+      above and press Apply.</p>
+  </section>
+
+  <section class="card span6">
+    <h2>AprilTag detections</h2>
+    <div class="scroll-x">
+      <table>
+        <thead><tr><th>ID</th><th>Family</th><th>Centre px</th><th>Z</th><th>Margin</th><th>Hamming</th></tr></thead>
+        <tbody id="tagTable"><tr><td colspan="6" class="empty">Detection is off.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card span12">
+    <h2>Event log</h2>
+    <div id="log"></div>
+  </section>
+</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------
+// Wire protocol -- mirrors device/protocol.py
+// ---------------------------------------------------------------------------
+const HDR_LEN = 24;
+const MSG = {
+  HELLO: 0x01, IMAGE: 0x02, DEPTH: 0x03, IMU: 0x04, AUDIO: 0x05,
+  TAGS: 0x06, OVERLAY: 0x07, DEPTH_IMAGE: 0x08, STATS: 0x09, ACK: 0x21,
+};
+const PIX = { GRAYSCALE: 1, RGB565: 2, JPEG: 3, BAYER: 4 };
+const FLAG_BYTESWAPPED = 0x01, FLAG_SI_UNITS = 0x02;
+
+const SERIES = [
+  { key: "x", color: "#3987e5" },
+  { key: "y", color: "#d95926" },
+  { key: "z", color: "#199e70" },
+];
+// Sequential blue ramp, step 700 -> 100. Single hue, light->dark; never a rainbow.
+const DEPTH_RAMP = ["#0d366b","#104281","#184f95","#1c5cab","#256abf","#2a78d6",
+                    "#3987e5","#5598e7","#6da7ec","#86b6ef","#9ec5f4","#b7d3f6","#cde2fb"];
+const INK = "#ffffff", INK2 = "#c3c2b7", MUTED = "#898781";
+const GRID = "#2c2c2a", AXIS = "#383835", SURFACE = "#1a1a19";
+
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------------------
+// Log
+// ---------------------------------------------------------------------------
+const logEl = $("log");
+function log(msg, cls) {
+  const t = new Date().toLocaleTimeString();
+  const line = document.createElement("div");
+  if (cls) line.className = cls;
+  line.textContent = `${t}  ${msg}`;
+  logEl.appendChild(line);
+  while (logEl.childElementCount > 300) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = {
+  hello: null,
+  depth: null, depthRows: 8, depthCols: 8, depthMin: 0, depthMax: 4000,
+  scaleMin: 0, scaleMax: 4000,
+  tags: [], tagSize: 0.035, tagFrame: { w: 1, h: 1 },
+  imuSi: true,
+  rates: { imu: new RateMeter(), tof: new RateMeter(), image: new RateMeter() },
+};
+
+function RateMeter() {
+  this.times = [];
+  this.tick = function () {
+    const now = performance.now();
+    this.times.push(now);
+    while (this.times.length && now - this.times[0] > 2000) this.times.shift();
+  };
+  this.hz = function () {
+    if (this.times.length < 2) return 0;
+    const span = (this.times[this.times.length - 1] - this.times[0]) / 1000;
+    return span > 0 ? (this.times.length - 1) / span : 0;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Image decoding
+// ---------------------------------------------------------------------------
+function makeSurface(canvas) {
+  return {
+    canvas, ctx: canvas.getContext("2d"),
+    off: document.createElement("canvas"), offCtx: null,
+    imgData: null, w: 0, h: 0,
+    ensure(w, h) {
+      if (this.w === w && this.h === h) return;
+      this.w = w; this.h = h;
+      this.off.width = w; this.off.height = h;
+      this.offCtx = this.off.getContext("2d");
+      this.imgData = this.offCtx.createImageData(w, h);
+      this.canvas.width = w; this.canvas.height = h;
+    },
+  };
+}
+const surfRaw = makeSurface($("cvRaw"));
+const surfOv = makeSurface($("cvOv"));
+
+function decodeRgb565(surf, bytes, w, h, swap) {
+  surf.ensure(w, h);
+  const out = surf.imgData.data;
+  const n = w * h;
+  for (let i = 0, o = 0, b = 0; i < n; i++, o += 4, b += 2) {
+    const px = swap ? (bytes[b] | (bytes[b + 1] << 8))
+                    : ((bytes[b] << 8) | bytes[b + 1]);
+    const r = (px >> 11) & 0x1f, g = (px >> 5) & 0x3f, bl = px & 0x1f;
+    // Replicate high bits so full-scale maps to 255, not 248/252.
+    out[o]     = (r << 3) | (r >> 2);
+    out[o + 1] = (g << 2) | (g >> 4);
+    out[o + 2] = (bl << 3) | (bl >> 2);
+    out[o + 3] = 255;
+  }
+  surf.offCtx.putImageData(surf.imgData, 0, 0);
+}
+
+function decodeGray(surf, bytes, w, h) {
+  surf.ensure(w, h);
+  const out = surf.imgData.data;
+  const n = w * h;
+  for (let i = 0, o = 0; i < n; i++, o += 4) {
+    const v = bytes[i];
+    out[o] = out[o + 1] = out[o + 2] = v;
+    out[o + 3] = 255;
+  }
+  surf.offCtx.putImageData(surf.imgData, 0, 0);
+}
+
+function present(surf, withOverlay) {
+  const { ctx, canvas } = surf;
+  ctx.drawImage(surf.off, 0, 0);
+  if (withOverlay) {
+    drawDepthOverlay(ctx, canvas.width, canvas.height);
+    drawTagOverlay(ctx, canvas.width, canvas.height);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Depth colour mapping
+// ---------------------------------------------------------------------------
+function depthColor(mm) {
+  if (!(mm > 0)) return SURFACE;
+  const lo = state.scaleMin, hi = state.scaleMax;
+  let t = (mm - lo) / Math.max(1, hi - lo);
+  t = Math.min(1, Math.max(0, t));
+  // Near -> dark end of the ramp, far -> light end, so distant zones recede.
+  const idx = Math.round(t * (DEPTH_RAMP.length - 1));
+  return DEPTH_RAMP[idx];
+}
+
+function drawDepthOverlay(ctx, w, h) {
+  const d = state.depth;
+  if (!d) return;
+  const rows = state.depthRows, cols = state.depthCols;
+  const cw = w / cols, ch = h / rows;
+  ctx.save();
+  ctx.globalAlpha = 0.42;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const mm = d[r * cols + c];
+      if (!(mm > 0)) continue;
+      ctx.fillStyle = depthColor(mm);
+      // 2px surface gap between fills rather than a border around each.
+      ctx.fillRect(c * cw + 1, r * ch + 1, cw - 2, ch - 2);
+    }
+  }
+  ctx.restore();
+  // The number, not the shade, is what makes this readable over live scene colour.
+  const fs = Math.max(9, Math.min(15, Math.round(cw / 4.4)));
+  ctx.font = `600 ${fs}px ${getComputedStyle(document.body).fontFamily}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(13,13,13,0.85)";
+  ctx.fillStyle = INK;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const mm = d[r * cols + c];
+      const label = mm > 0 ? String(Math.round(mm)) : "-";
+      const x = c * cw + cw / 2, y = r * ch + ch / 2;
+      ctx.strokeText(label, x, y);
+      ctx.fillText(label, x, y);
+    }
+  }
+}
+
+function drawTagOverlay(ctx, w, h) {
+  if (!state.tags.length) return;
+  const sx = w / (state.tagFrame.w || w), sy = h / (state.tagFrame.h || h);
+  ctx.save();
+  ctx.strokeStyle = "#3987e5";
+  ctx.lineWidth = 2;
+  ctx.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  for (const t of state.tags) {
+    const pts = (t.corners || []).map(([x, y]) => [x * sx, y * sy]);
+    if (pts.length === 4) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = "rgba(13,13,13,0.8)";
+      const label = `id ${t.id}`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillRect(pts[0][0], pts[0][1] - 17, tw + 8, 17);
+      ctx.fillStyle = "#3987e5";
+      ctx.fillText(label, pts[0][0] + 4, pts[0][1] - 3);
+    }
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Depth grid panel
+// ---------------------------------------------------------------------------
+const depthGrid = $("depthGrid");
+const tipDepth = $("tipDepth");
+let depthCells = [];
+
+function buildDepthGrid(rows, cols) {
+  depthGrid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  depthGrid.textContent = "";
+  depthCells = [];
+  for (let i = 0; i < rows * cols; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.dataset.i = String(i);
+    depthGrid.appendChild(cell);
+    depthCells.push(cell);
+  }
+}
+buildDepthGrid(8, 8);
+
+depthGrid.addEventListener("mousemove", (e) => {
+  const cell = e.target.closest(".cell");
+  if (!cell || !state.depth) { tipDepth.style.display = "none"; return; }
+  const i = Number(cell.dataset.i);
+  const mm = state.depth[i];
+  const r = Math.floor(i / state.depthCols), c = i % state.depthCols;
+  tipDepth.innerHTML =
+    `<div class="row"><span class="sw" style="background:${depthColor(mm)}"></span>` +
+    `zone r${r} c${c}</div><div><b>${mm > 0 ? mm.toFixed(0) + " mm" : "no return"}</b></div>`;
+  const box = depthGrid.getBoundingClientRect();
+  tipDepth.style.display = "block";
+  tipDepth.style.left = (e.clientX - box.left + 12) + "px";
+  tipDepth.style.top = (e.clientY - box.top + 12) + "px";
+});
+depthGrid.addEventListener("mouseleave", () => { tipDepth.style.display = "none"; });
+
+function renderDepthGrid() {
+  const d = state.depth;
+  if (!d) return;
+  for (let i = 0; i < depthCells.length; i++) {
+    const mm = d[i];
+    const cell = depthCells[i];
+    cell.style.background = depthColor(mm);
+    cell.textContent = mm > 0 ? String(Math.round(mm)) : "-";
+    // Ink stays a text token; the cell fill carries magnitude.
+    cell.style.color = mm > 0 && mm < (state.scaleMax * 0.45) ? INK : "#0b0b0b";
+    if (!(mm > 0)) cell.style.color = MUTED;
+  }
+  $("rampNear").textContent = `${state.scaleMin} mm`;
+  $("rampFar").textContent = `${state.scaleMax} mm`;
+}
+
+// ---------------------------------------------------------------------------
+// Strip charts
+// ---------------------------------------------------------------------------
+const CAP = 300;  // samples held per series
+
+function StripChart(canvasId, legendId, tipId, unit) {
+  const canvas = $(canvasId), ctx = canvas.getContext("2d");
+  const legend = $(legendId), tip = $(tipId);
+  const data = SERIES.map(() => []);
+  let hoverIdx = -1;
+
+  legend.textContent = "";
+  for (const s of SERIES) {
+    const item = document.createElement("span");
+    item.className = "item";
+    item.innerHTML = `<span class="sw" style="background:${s.color}"></span>${s.key}`;
+    legend.appendChild(item);
+  }
+
+  const PAD = { l: 52, r: 62, t: 8, b: 20 };
+
+  function push(vals) {
+    for (let i = 0; i < SERIES.length; i++) {
+      const arr = data[i];
+      arr.push(vals[i]);
+      if (arr.length > CAP) arr.shift();
+    }
+  }
+
+  function extent() {
+    let lo = Infinity, hi = -Infinity;
+    for (const arr of data) for (const v of arr) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (!isFinite(lo)) return [-1, 1];
+    if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
+    const pad = (hi - lo) * 0.12;
+    return [lo - pad, hi + pad];
+  }
+
+  function draw() {
+    const W = canvas.width, H = canvas.height;
+    const pw = W - PAD.l - PAD.r, ph = H - PAD.t - PAD.b;
+    ctx.clearRect(0, 0, W, H);
+    const [lo, hi] = extent();
+    const yOf = (v) => PAD.t + ph - ((v - lo) / (hi - lo)) * ph;
+    const xOf = (i) => PAD.l + (CAP <= 1 ? 0 : (i / (CAP - 1)) * pw);
+
+    // Solid hairline grid, one shade off the surface. Never dashed.
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = GRID;
+    ctx.fillStyle = MUTED;
+    ctx.font = `11px ${getComputedStyle(document.body).fontFamily}`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let k = 0; k <= 4; k++) {
+      const v = lo + (hi - lo) * (k / 4);
+      const y = Math.round(yOf(v)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(PAD.l + pw, y); ctx.stroke();
+      ctx.fillText(v.toFixed(2), PAD.l - 8, y);
+    }
+    ctx.strokeStyle = AXIS;
+    ctx.beginPath();
+    ctx.moveTo(PAD.l + 0.5, PAD.t); ctx.lineTo(PAD.l + 0.5, PAD.t + ph);
+    ctx.stroke();
+    ctx.textAlign = "left";
+    ctx.fillText(unit, PAD.l, H - 7);
+
+    // 2px lines.
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    for (let s = 0; s < SERIES.length; s++) {
+      const arr = data[s];
+      if (arr.length < 2) continue;
+      const off = CAP - arr.length;
+      ctx.strokeStyle = SERIES[s].color;
+      ctx.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = xOf(off + i), y = yOf(arr[i]);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      // Direct label at the endpoint only -- never a number on every point.
+      const last = arr[arr.length - 1];
+      ctx.fillStyle = SERIES[s].color;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${SERIES[s].key} ${last.toFixed(2)}`,
+                   PAD.l + pw + 7, yOf(last));
+    }
+
+    if (hoverIdx >= 0) {
+      const x = Math.round(xOf(hoverIdx)) + 0.5;
+      ctx.strokeStyle = AXIS;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, PAD.t + ph); ctx.stroke();
+      for (let s = 0; s < SERIES.length; s++) {
+        const arr = data[s];
+        const j = hoverIdx - (CAP - arr.length);
+        if (j < 0 || j >= arr.length) continue;
+        const y = yOf(arr[j]);
+        // 2px surface ring so overlapping markers stay separable.
+        ctx.beginPath(); ctx.arc(xOf(hoverIdx), y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = SERIES[s].color; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = SURFACE; ctx.stroke();
+      }
+    }
+  }
+
+  canvas.addEventListener("mousemove", (e) => {
+    const box = canvas.getBoundingClientRect();
+    const scale = canvas.width / box.width;
+    const px = (e.clientX - box.left) * scale;
+    const pw = canvas.width - PAD.l - PAD.r;
+    if (px < PAD.l || px > PAD.l + pw) { hoverIdx = -1; tip.style.display = "none"; return; }
+    hoverIdx = Math.round(((px - PAD.l) / pw) * (CAP - 1));
+    let html = "";
+    for (let s = 0; s < SERIES.length; s++) {
+      const arr = data[s];
+      const j = hoverIdx - (CAP - arr.length);
+      const v = (j >= 0 && j < arr.length) ? arr[j].toFixed(3) : "-";
+      html += `<div class="row"><span class="sw" style="background:${SERIES[s].color}"></span>` +
+              `${SERIES[s].key} <b>${v}</b></div>`;
+    }
+    tip.innerHTML = html + `<div style="color:${MUTED};margin-top:3px">${unit}</div>`;
+    tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX - box.left + 14, box.width - 120) + "px";
+    tip.style.top = "8px";
+  });
+  canvas.addEventListener("mouseleave", () => {
+    hoverIdx = -1; tip.style.display = "none";
+  });
+
+  return { push, draw };
+}
+
+const chartAccel = StripChart("cvAccel", "legAccel", "tipAccel", "m/s²");
+const chartGyro = StripChart("cvGyro", "legGyro", "tipGyro", "rad/s");
+
+// ---------------------------------------------------------------------------
+// Audio
+// ---------------------------------------------------------------------------
+const cvAudio = $("cvAudio"), ctxAudio = cvAudio.getContext("2d");
+let audioCtx = null, audioSampleRate = 16000, lastRms = 0;
+
+function drawAudio(samples) {
+  const W = cvAudio.width, H = cvAudio.height;
+  ctxAudio.clearRect(0, 0, W, H);
+  const mid = H / 2;
+  ctxAudio.strokeStyle = GRID; ctxAudio.lineWidth = 1;
+  ctxAudio.beginPath();
+  ctxAudio.moveTo(0, Math.round(mid) + 0.5);
+  ctxAudio.lineTo(W, Math.round(mid) + 0.5);
+  ctxAudio.stroke();
+  if (!samples || !samples.length) return;
+  ctxAudio.strokeStyle = SERIES[0].color;
+  ctxAudio.lineWidth = 2;
+  ctxAudio.lineJoin = "round";
+  ctxAudio.beginPath();
+  const step = Math.max(1, Math.floor(samples.length / W));
+  for (let x = 0, i = 0; i < samples.length; i += step, x++) {
+    const y = mid - (samples[i] / 32768) * (mid - 6);
+    x === 0 ? ctxAudio.moveTo(x, y) : ctxAudio.lineTo(x, y);
+  }
+  ctxAudio.stroke();
+}
+
+function playAudio(samples) {
+  if (!$("cPlay").checked || !samples.length) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = audioCtx.createBuffer(1, samples.length, audioSampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) ch[i] = samples[i] / 32768;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioCtx.destination);
+    src.start();
+  } catch (e) {
+    log("audio playback failed: " + e.message, "warn");
+    $("cPlay").checked = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Message handling
+// ---------------------------------------------------------------------------
+function handleFrame(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint8(0) !== 0x4f || dv.getUint8(1) !== 0x4d ||
+      dv.getUint8(2) !== 0x56 || dv.getUint8(3) !== 0x33) {
+    log("bad magic in relayed frame", "err");
+    return;
+  }
+  const msgType = dv.getUint8(5);
+  const flags = dv.getUint8(6);
+  const plen = dv.getUint32(20, true);
+  const payload = new Uint8Array(buf, HDR_LEN, plen);
+
+  switch (msgType) {
+    case MSG.HELLO:      onHello(JSON.parse(textOf(payload))); break;
+    case MSG.IMAGE:      onImage(payload, flags, surfRaw, $("mRaw"), true); break;
+    case MSG.OVERLAY:    onImage(payload, flags, surfOv, $("mOv"), false); break;
+    case MSG.DEPTH_IMAGE: onImage(payload, flags, surfOv, $("mOv"), false); break;
+    case MSG.DEPTH:      onDepth(payload); break;
+    case MSG.IMU:        onImu(payload, flags); break;
+    case MSG.AUDIO:      onAudio(payload); break;
+    case MSG.TAGS:       onTags(JSON.parse(textOf(payload))); break;
+    case MSG.STATS:      onStats(JSON.parse(textOf(payload))); break;
+    case MSG.ACK:        log("ack: " + textOf(payload)); break;
+  }
+}
+
+const decoder = new TextDecoder();
+const textOf = (u8) => decoder.decode(u8);
+
+function onHello(info) {
+  state.hello = info;
+  $("txtId").textContent = `id: ${info.camera_id} @ ${info.robot_id}`;
+  if (info.depth) {
+    state.depthRows = info.depth.rows || 8;
+    state.depthCols = info.depth.cols || 8;
+    if (info.depth.scale_mm) {
+      state.scaleMin = info.depth.scale_mm[0];
+      state.scaleMax = info.depth.scale_mm[1];
+    }
+    buildDepthGrid(state.depthRows, state.depthCols);
+  }
+  if (info.audio) audioSampleRate = info.audio.sample_rate || 16000;
+  if (info.config) applyConfigToUi(info.config);
+  log(`camera hello: ${JSON.stringify(info.image)}`);
+}
+
+function onImage(payload, flags, surf, metaEl, isRaw) {
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const w = dv.getUint16(0, true), h = dv.getUint16(2, true);
+  const fmt = dv.getUint8(4), quality = dv.getUint8(5), subFlags = dv.getUint8(6);
+  const pixels = payload.subarray(8);
+  const swap = (((flags | subFlags) & FLAG_BYTESWAPPED) !== 0) !== $("cSwap").checked;
+
+  if (isRaw) state.rates.image.tick();
+  const kb = (pixels.length / 1024).toFixed(0);
+
+  if (fmt === PIX.JPEG) {
+    createImageBitmap(new Blob([pixels], { type: "image/jpeg" }))
+      .then((bmp) => {
+        surf.ensure(w, h);
+        surf.offCtx.drawImage(bmp, 0, 0);
+        bmp.close();
+        present(surf, isRaw && $("cLocalDepth").checked);
+      })
+      .catch((e) => log("jpeg decode failed: " + e.message, "warn"));
+    metaEl.textContent = `${w}×${h} jpeg q${quality} · ${kb} KB`;
+    return;
+  }
+  if (fmt === PIX.RGB565) {
+    decodeRgb565(surf, pixels, w, h, swap);
+    metaEl.textContent = `${w}×${h} rgb565 raw · ${kb} KB`;
+  } else if (fmt === PIX.GRAYSCALE || fmt === PIX.BAYER) {
+    decodeGray(surf, pixels, w, h);
+    metaEl.textContent = `${w}×${h} ${fmt === PIX.BAYER ? "bayer" : "mono8"} raw · ${kb} KB`;
+  } else {
+    metaEl.textContent = `unsupported pixel format ${fmt}`;
+    return;
+  }
+  present(surf, isRaw && $("cLocalDepth").checked);
+}
+
+function onDepth(payload) {
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const rows = dv.getUint8(0), cols = dv.getUint8(1);
+  state.depthMin = dv.getFloat32(4, true);
+  state.depthMax = dv.getFloat32(8, true);
+  if (rows !== state.depthRows || cols !== state.depthCols) {
+    state.depthRows = rows; state.depthCols = cols;
+    buildDepthGrid(rows, cols);
+  }
+  const n = rows * cols;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = dv.getFloat32(12 + i * 4, true);
+  state.depth = out;
+  state.rates.tof.tick();
+  renderDepthGrid();
+}
+
+function onImu(payload, flags) {
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const v = [];
+  for (let i = 0; i < 6; i++) v.push(dv.getFloat32(i * 4, true));
+  state.imuSi = (flags & FLAG_SI_UNITS) !== 0;
+  chartAccel.push([v[0], v[1], v[2]]);
+  chartGyro.push([v[3], v[4], v[5]]);
+  state.rates.imu.tick();
+
+  const rows = $("imuTable").rows;
+  const unitA = state.imuSi ? "m/s²" : "mg";
+  const unitG = state.imuSi ? "rad/s" : "mdps";
+  for (let i = 0; i < 3; i++) rows[0].cells[i + 1].textContent = v[i].toFixed(3);
+  for (let i = 0; i < 3; i++) rows[1].cells[i + 1].textContent = v[i + 3].toFixed(3);
+  rows[0].cells[4].textContent = unitA;
+  rows[1].cells[4].textContent = unitG;
+}
+
+function onAudio(payload) {
+  const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  audioSampleRate = dv.getUint32(0, true) || audioSampleRate;
+  const pcm = payload.subarray(8);
+  const n = pcm.length >> 1;
+  const samples = new Int16Array(n);
+  for (let i = 0; i < n; i++) samples[i] = dv.getInt16(8 + i * 2, true);
+  let sumSq = 0;
+  for (let i = 0; i < n; i++) sumSq += samples[i] * samples[i];
+  lastRms = n ? Math.sqrt(sumSq / n) : 0;
+  drawAudio(samples);
+  playAudio(samples);
+  $("audioHint").textContent =
+    `${audioSampleRate} Hz · ${n} samples per buffer · RMS ${lastRms.toFixed(0)} of 32768`;
+}
+
+function onTags(obj) {
+  state.tags = obj.tags || [];
+  state.tagSize = obj.tag_size_m || state.tagSize;
+  state.tagFrame = { w: obj.width || 1, h: obj.height || 1 };
+  const tbody = $("tagTable");
+  tbody.textContent = "";
+  if (!state.tags.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="6" class="empty">No tags in view.</td>`;
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const t of state.tags) {
+    const z = (t.translation_tagwidths ? t.translation_tagwidths[2] : 0) * state.tagSize;
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      `<td>${t.id}</td><td>${t.family}</td>` +
+      `<td>${t.cx.toFixed(0)}, ${t.cy.toFixed(0)}</td>` +
+      `<td>${z.toFixed(3)} m</td>` +
+      `<td>${t.decision_margin.toFixed(2)}</td><td>${t.hamming}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function onStats(s) {
+  const fps = s.fps ?? 0;
+  $("tFps").textContent = fps.toFixed(1);
+  $("tMbit").textContent = (s.mbit_s ?? 0).toFixed(1);
+  // "late passes" counts occasions the sensor had a frame waiting before we
+  // asked, not frames lost -- the driver does not report that. See README.
+  $("tDrop").textContent = s.frames_late ?? "-";
+  $("tMem").textContent = s.mem_free ? Math.round(s.mem_free / 1024) : "-";
+  if (s.target_fps) {
+    $("tFps").style.color = fps < s.target_fps * 0.6 ? "var(--warning)" : "";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------
+function applyConfigToUi(cfg) {
+  const map = {
+    SEND_IMAGE: "cImage", SEND_OVERLAY: "cOverlay", SEND_DEPTH: "cDepth",
+    SEND_IMU: "cImu", SEND_AUDIO: "cAudio", SEND_TAGS: "cTags",
+  };
+  for (const [key, id] of Object.entries(map)) {
+    if (key in cfg) $(id).checked = !!cfg[key];
+  }
+  if (cfg.IMAGE_ENCODING) $("cEnc").value = cfg.IMAGE_ENCODING;
+  if (cfg.JPEG_QUALITY) $("cQual").value = cfg.JPEG_QUALITY;
+  if (cfg.OVERLAY_ALPHA != null) $("cAlpha").value = cfg.OVERLAY_ALPHA;
+  if (cfg.APRILTAG_SIZE_M) $("cTagSize").value = cfg.APRILTAG_SIZE_M;
+  if (Array.isArray(cfg.APRILTAG_FAMILIES) && cfg.APRILTAG_FAMILIES.length) {
+    $("cFam").value = cfg.APRILTAG_FAMILIES[0];
+  }
+  if (cfg.TOF_SCALE_MM) {
+    state.scaleMin = cfg.TOF_SCALE_MM[0];
+    state.scaleMax = cfg.TOF_SCALE_MM[1];
+  }
+}
+
+$("btnApply").addEventListener("click", () => {
+  const cmd = {
+    cmd: "set",
+    send_image: $("cImage").checked,
+    send_overlay: $("cOverlay").checked,
+    send_depth: $("cDepth").checked,
+    send_imu: $("cImu").checked,
+    send_audio: $("cAudio").checked,
+    send_tags: $("cTags").checked,
+    overlay_alpha: Number($("cAlpha").value),
+    apriltag_families: [$("cFam").value],
+    apriltag_size_m: Number($("cTagSize").value),
+  };
+  if ($("cEnc").value) {
+    cmd.image_encoding = $("cEnc").value;
+    cmd.jpeg_quality = Number($("cQual").value);
+  }
+  send(cmd);
+  log("sent: " + JSON.stringify(cmd));
+});
+
+$("btnQuery").addEventListener("click", () => send({ cmd: "get" }));
+
+// ---------------------------------------------------------------------------
+// WebSocket
+// ---------------------------------------------------------------------------
+let ws = null, wsRetry = 1000;
+
+function send(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  else log("not connected to the viewer server", "warn");
+}
+
+function setDot(dotId, txtId, up, text) {
+  const dot = $(dotId);
+  dot.className = "dot " + (up === null ? "" : up ? "up" : "down");
+  $(txtId).textContent = text;
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+
+  ws.onopen = () => {
+    wsRetry = 1000;
+    setDot("dotWs", "txtWs", true, "viewer: connected");
+    log("viewer websocket open");
+  };
+  ws.onclose = () => {
+    setDot("dotWs", "txtWs", false, "viewer: disconnected");
+    setDot("dotCam", "txtCam", false, "camera: unknown");
+    setTimeout(connect, wsRetry);
+    wsRetry = Math.min(10000, wsRetry * 2);
+  };
+  ws.onerror = () => log("websocket error", "warn");
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === "string") {
+      const obj = JSON.parse(ev.data);
+      if (obj.type === "status") {
+        setDot("dotCam", "txtCam", obj.connected,
+               `camera: ${obj.connected ? "streaming" : "offline"}`);
+      } else if (obj.type === "control_result") {
+        log((obj.ok ? "control accepted" : "control failed: " + obj.error));
+      }
+      return;
+    }
+    try { handleFrame(ev.data); }
+    catch (e) { log("frame error: " + e.message, "err"); }
+  };
+}
+connect();
+
+// ---------------------------------------------------------------------------
+// Render loop
+// ---------------------------------------------------------------------------
+function tick() {
+  chartAccel.draw();
+  chartGyro.draw();
+  $("tImu").textContent = state.rates.imu.hz().toFixed(1);
+  $("tTof").textContent = state.rates.tof.hz().toFixed(1);
+  $("tTags").textContent = state.tags.length;
+  $("tRms").textContent = lastRms > 0
+    ? (20 * Math.log10(lastRms / 32768)).toFixed(1) : "-";
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

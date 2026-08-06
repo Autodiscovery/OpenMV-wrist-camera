@@ -1,0 +1,34 @@
+# Wi-Fi credentials live in device/config.py as CHANGE_ME placeholders. This
+# repo is public -- after filling them in locally, run
+#   git update-index --skip-worktree device/config.py
+# so your real SSID and password cannot be staged by accident.
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# ROS 2 / colcon
+client/ros2_ws/build/
+client/ros2_ws/install/
+client/ros2_ws/log/
+
+# rosbags -- these get very large very quickly
+*.mcap
+*.db3
+**/rosbag2_*/
+*.bag
+
+# Captured frames from probe.py --save-frame
+frame.png
+*.probe.png
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

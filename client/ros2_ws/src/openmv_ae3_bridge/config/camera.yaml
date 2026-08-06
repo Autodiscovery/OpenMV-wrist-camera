@@ -1,0 +1,73 @@
+# Parameters for openmv_ae3_bridge/bridge_node.
+#
+# The node name embeds the camera_id (openmv_ae3_left / openmv_ae3_right), so
+# the wildcard below applies to both and the launch file overrides camera_id
+# and host per instance.
+/**:
+  ros__parameters:
+    # -- connection ---------------------------------------------------------
+    camera_id: left            # overridden per instance by the launch file
+    host: ""                   # empty -> find the camera by UDP discovery
+    port: 8081
+    discovery_timeout: 10.0
+
+    # -- frames -------------------------------------------------------------
+    frame_prefix: ""           # empty -> "<camera_id>_"
+
+    # device  : stamp from the camera's monotonic clock + a fixed offset
+    #           measured at connect. Keeps image/IMU alignment exact, which is
+    #           what matters for policy training.
+    # arrival : stamp when the PC receives the message. Simpler, but Wi-Fi
+    #           jitter (10-100 ms) ends up in your training data.
+    timestamp_mode: device
+
+    # -- which streams to republish ----------------------------------------
+    publish_image: true
+    publish_compressed: true   # used when the camera sends JPEG
+    publish_overlay: true      # image with the 8x8 depth grid composited on
+    publish_depth: true        # 8x8 float depth as a 32FC1 image
+    publish_depth_points: true # back-projected PointCloud2 for rviz
+    publish_imu: true
+    publish_audio: false
+    publish_tags: false
+
+    # -- pushed to the camera on connect ------------------------------------
+    apply_config_on_connect: true
+    apriltag_families: ["TAG36H11"]
+    apriltag_size_m: 0.035     # printed tag edge length, metres
+    apriltag_every_n: 2        # detect on every Nth frame
+
+    # "" leaves the camera's own setting alone. "raw" is uncompressed
+    # (correct but bandwidth-bound), "jpeg" is what actually sustains 30 fps
+    # over Wi-Fi -- see README.md 'Bandwidth'.
+    image_encoding: ""
+    jpeg_quality: 50
+
+    # -- ToF ----------------------------------------------------------------
+    # VL53L8CX 8x8 zone field of view, degrees. Used only to back-project the
+    # point cloud; it is a zone-centre approximation, not a calibration.
+    tof_fov_deg: 45.0
+
+    # -- image decode -------------------------------------------------------
+    # XOR against the flag the camera sets. Flip if colours look inverted
+    # (sky orange, skin blue) and the device-side flag is not the culprit.
+    rgb565_byteswap_override: false
+
+    # -- intrinsics ---------------------------------------------------------
+    # All zeros means "uncalibrated" and the node leaves CameraInfo.k zeroed
+    # rather than inventing a focal length. Run:
+    #   ros2 run camera_calibration cameracalibrator \
+    #     --size 8x6 --square 0.025 \
+    #     --ros-args -r image:=/openmv_ae3_left/left/image_raw
+    # and paste the results here before trusting tag poses or the cloud.
+    camera_matrix: [0.0, 0.0, 0.0,
+                    0.0, 0.0, 0.0,
+                    0.0, 0.0, 0.0]
+    distortion_coeffs: [0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # -- QoS ----------------------------------------------------------------
+    # reliable so rosbag does not silently lose frames from a training episode.
+    # Switch to best_effort if you are only monitoring live and want the
+    # lowest latency.
+    qos_reliability: reliable
+    qos_depth: 10

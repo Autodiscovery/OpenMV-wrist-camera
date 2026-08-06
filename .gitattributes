@@ -1,0 +1,11 @@
+# Normalise to LF in the repository. The device firmware is edited on Windows
+# but the ROS 2 side is built on Ubuntu, so committing CRLF would produce
+# spurious whole-file diffs every time the two platforms touch a file.
+* text=auto eol=lf
+
+# Binary assets, never normalised.
+*.png binary
+*.jpg binary
+*.mcap binary
+*.db3 binary
+*.bag binary
